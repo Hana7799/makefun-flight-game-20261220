@@ -10,6 +10,12 @@ import {clamp,deg,dist,bearing,angDiff,stats} from './engine.js';
 import {tideFor,tideLine,tideExtremes,hoursToHighWater} from './tides.js';
 import {medalRibbon,medalProgress,freshMedalLine} from './medals.js';
 import {nearestBoat} from './regatta.js';
+import {nextLightningGate,lightningGateLabel} from './lightning.js';
+import {moodHearts,moodLabel} from './passengers.js';
+import {framedSubject} from './photo.js';
+import {harbourLabel} from './harbour.js';
+import {activeFault,faultLabel} from './faults.js';
+import {nextFuelRing,optimalTrim} from './fuel.js';
 
 export const W=1280,H=720;
 export let buttons=[];
@@ -23,10 +29,10 @@ function txt(c,s,x,y,size=16,color='#fff8e7',align='left',w=700){
 function shadowTxt(c,s,x,y,size,color,align='center',w=900){
   c.save();c.shadowColor='rgba(0,20,40,0.65)';c.shadowBlur=10;c.shadowOffsetY=3;
   txt(c,s,x,y,size,color,align,w);c.restore();}
-function btn(c,x,y,w,h,label,action,hot=false){
+function btn(c,x,y,w,h,label,action,hot=false,size=19){
   rr(c,x,y,w,h,14);c.fillStyle=hot?'#e76f51':'rgba(10,52,74,0.9)';c.fill();
   c.strokeStyle='#ffd166';c.lineWidth=2;c.stroke();
-  txt(c,label,x+w/2,y+h/2,19,'#fff8e7','center',900);
+  txt(c,label,x+w/2,y+h/2,size,'#fff8e7','center',900);
   buttons.push({x,y,w,h,action});}
 function bar(c,x,y,w,h,frac,color){
   rr(c,x,y,w,h,h/2);c.fillStyle='rgba(0,0,0,0.45)';c.fill();
@@ -393,30 +399,192 @@ function drawRivals(c,g){
   }
 }
 
+// Lightning gates: charged rings hanging in the air beside the
+// squall fronts. Undrunk rings crackle gold with forked arcs; the
+// next ring carries its name and altitude, drunk rings go quiet
+// green. Drawn at the ring's own altitude so the band reads true.
+function drawLightningGates(c,g,leg){
+  const next=nextLightningGate(leg);
+  for(const gate of leg.lightningGates||[]){
+    const p=proj(leg,gate.x,gate.y,gate.alt);
+    if(!p||p.fwd<180||p.x<-160||p.x>W+160)continue;
+    const rad=clamp(150*p.s,16,92), isNext=gate===next;
+    c.save();
+    if(!gate.drunk){c.shadowColor='#ffe45e';c.shadowBlur=isNext?26:14;}
+    c.strokeStyle=gate.drunk?'rgba(120,220,150,0.75)':isNext?'#ffe45e':'rgba(255,228,94,0.75)';
+    c.lineWidth=clamp(7*p.s,2.4,8);
+    c.beginPath();c.ellipse(p.x,p.y,rad,rad*0.82,0,0,7);c.stroke();
+    c.shadowBlur=0;
+    if(!gate.drunk){
+      // Crackle arcs: three jittered forks reaching off the ring.
+      c.strokeStyle='rgba(255,244,170,0.95)';c.lineWidth=2.6;
+      for(let i=0;i<3;i++){
+        const a=gate.phase+leg.time*2.6+i*2.1;
+        let lx=p.x+Math.cos(a)*rad, ly=p.y+Math.sin(a)*rad*0.82;
+        c.beginPath();c.moveTo(lx,ly);
+        for(let j=0;j<3;j++){
+          lx+=Math.cos(a)*(rad*0.22)+(hash(i*7+j+Math.floor(leg.time*6))-0.5)*rad*0.3;
+          ly+=Math.sin(a)*(rad*0.18)+(hash(i*11+j*3)-0.5)*rad*0.24;
+          c.lineTo(lx,ly);
+        }
+        c.stroke();
+      }
+      shadowTxt(c,'⚡',p.x,p.y,Math.min(44,rad*0.62),'#fff3a0');
+    } else if(rad>24) shadowTxt(c,'✓',p.x,p.y,Math.min(30,rad*0.5),'#b9f2c8');
+    c.restore();
+    if(isNext&&rad>30&&g.screen==='fly'&&!g.annotate)
+      shadowTxt(c,lightningGateLabel(gate,leg),p.x,p.y-rad-20,15,'#ffeeb0');
+  }
+}
+
+// Photo-safari subjects: a small gazette marker over each unsnapped
+// subject, and a proper camera reticle — corner brackets plus a
+// focus arc — around the one currently in the lens cone. Snapped
+// subjects keep a quiet green tick where the picture was taken.
+function drawPhotoTargets(c,g,leg){
+  const framed=framedSubject(leg);
+  for(const target of leg.photoTargets||[]){
+    const p=proj(leg,target.x,target.y,target.alt);
+    if(!p||p.fwd<220||p.x<-90||p.x>W+90)continue;
+    const sc=clamp(52*p.s,10,40);
+    if(target.snapped){
+      if(sc>18)shadowTxt(c,'📸✓',p.x,p.y,15,'#b9f2c8');
+      continue;
+    }
+    const isFramed=framed&&framed.target===target;
+    c.save();
+    c.strokeStyle=isFramed?'#ffffff':'rgba(255,248,231,0.65)';
+    c.lineWidth=isFramed?3.2:2;
+    const bx=sc*1.5, by=sc*1.05, arm=sc*0.42;
+    for(const [sx,sy] of [[-1,-1],[1,-1],[-1,1],[1,1]]){
+      c.beginPath();
+      c.moveTo(p.x+sx*bx-sx*arm,p.y+sy*by);
+      c.lineTo(p.x+sx*bx,p.y+sy*by);
+      c.lineTo(p.x+sx*bx,p.y+sy*by-sy*arm);
+      c.stroke();
+    }
+    if(isFramed){
+      // Focus arc fills clockwise; full ring means the shutter fired.
+      c.strokeStyle='#ffd166';c.lineWidth=4.5;
+      c.beginPath();c.arc(p.x,p.y,sc*1.28,-Math.PI/2,-Math.PI/2+framed.frac*Math.PI*2);c.stroke();
+      shadowTxt(c,`📸 ${target.caption}`,clamp(p.x,190,W-190),p.y-by-22,15,'#ffffff');
+    } else if(sc>24&&g.screen==='fly'&&!g.annotate)
+      shadowTxt(c,target.icon,p.x,p.y,Math.min(26,sc*0.8),'#fff8e7');
+    c.restore();
+  }
+}
+
+// Moving harbour: a harbour barge sailing the lane with a pitching
+// deck, approach lights down the strip and a window ring that glows
+// green when the deck is level enough to rendezvous, amber while
+// she pitches. The hull tilts with the real pitch the engine grades.
+function drawHarbour(c,g,leg){
+  const harbour=leg.harbour; if(!harbour) return;
+  const p=proj(leg,harbour.x,harbour.y,0);
+  if(!p||p.fwd<200||p.x<-340||p.x>W+340) return;
+  const sc=clamp(230*p.s,26,190);
+  // Wake astern, churned white.
+  c.strokeStyle='rgba(255,255,255,0.55)';c.lineWidth=Math.max(2,sc*0.03);
+  for(const sd of[-1,1]){c.beginPath();c.moveTo(p.x,p.y+sc*0.16);
+    c.quadraticCurveTo(p.x+sd*sc*0.7,p.y+sc*0.42,p.x+sd*sc*1.5,p.y+sc*0.55);c.stroke();}
+  c.save();c.translate(p.x,p.y);c.rotate((harbour.pitch||0)*0.14);
+  // Hull: long harbour barge, teal topsides, coral waterline.
+  c.fillStyle='#0e4d64';c.beginPath();
+  c.moveTo(-sc*1.25,-sc*0.05);c.lineTo(sc*1.25,-sc*0.05);
+  c.lineTo(sc*1.02,sc*0.3);c.lineTo(-sc*1.02,sc*0.3);c.closePath();c.fill();
+  c.fillStyle='#ff6b4a';c.fillRect(-sc*1.18,sc*0.16,sc*2.36,sc*0.07);
+  // Deck strip with centreline dashes + edge lights.
+  c.fillStyle='#264653';c.beginPath();
+  c.moveTo(-sc*1.32,-sc*0.16);c.lineTo(sc*1.32,-sc*0.16);
+  c.lineTo(sc*1.22,-sc*0.02);c.lineTo(-sc*1.22,-sc*0.02);c.closePath();c.fill();
+  c.strokeStyle='#fff8e7';c.lineWidth=Math.max(1.6,sc*0.022);c.setLineDash([sc*0.16,sc*0.11]);
+  c.beginPath();c.moveTo(-sc*1.2,-sc*0.09);c.lineTo(sc*1.2,-sc*0.09);c.stroke();c.setLineDash([]);
+  for(let i=-4;i<=4;i++){const lx=i*sc*0.29;
+    c.fillStyle=harbour.rendezvous?'#8be0a4':harbour.windowOpen?'#7ffce8':'#ffb703';
+    c.beginPath();c.arc(lx,-sc*0.185,Math.max(2,sc*0.028),0,7);c.fill();
+    c.beginPath();c.arc(lx,sc*0.005,Math.max(2,sc*0.028),0,7);c.fill();}
+  // Superstructure + harbourmaster's tower + crane.
+  c.fillStyle='#fff3d6';c.fillRect(sc*0.78,-sc*0.52,sc*0.34,sc*0.38);
+  c.fillStyle='#e63946';c.fillRect(sc*0.78,-sc*0.52,sc*0.34,sc*0.1);
+  c.fillStyle='#264653';c.fillRect(sc*0.84,-sc*0.42,sc*0.1,sc*0.12);
+  c.fillRect(sc*0.98,-sc*0.42,sc*0.1,sc*0.12);
+  c.strokeStyle='#264653';c.lineWidth=Math.max(2,sc*0.03);
+  c.beginPath();c.moveTo(-sc*0.95,-sc*0.14);c.lineTo(-sc*0.95,-sc*0.72);
+  c.lineTo(-sc*0.35,-sc*0.72);c.stroke();
+  c.beginPath();c.moveTo(-sc*0.42,-sc*0.72);c.lineTo(-sc*0.42,-sc*0.44);c.stroke();
+  c.fillStyle='#ffd166';c.fillRect(-sc*0.5,-sc*0.44,sc*0.16,sc*0.14);
+  // Containers on deck.
+  const boxCols=['#e76f51','#2a9d8f','#e9c46a','#457b9d'];
+  boxCols.forEach((col,i)=>{c.fillStyle=col;
+    c.fillRect(-sc*0.78+i*sc*0.34,-sc*0.34,sc*0.3,sc*0.18);});
+  c.restore();
+  // Approach window ring over the deck: green = fly it now.
+  if(!harbour.rendezvous&&sc>34){
+    c.save();
+    c.shadowColor=harbour.windowOpen?'#2ec4b6':'#ffb703';c.shadowBlur=18;
+    c.strokeStyle=harbour.windowOpen?'#7ffce8':'rgba(255,183,3,0.85)';
+    c.lineWidth=4;c.setLineDash([12,8]);
+    c.beginPath();c.ellipse(p.x,p.y-sc*0.62,sc*1.05,sc*0.34,0,0,7);c.stroke();
+    c.restore();
+  }
+  if(sc>44&&g.screen==='fly'&&!g.annotate)
+    shadowTxt(c,harbourLabel(harbour,leg),clamp(p.x,300,W-300),p.y-sc*1.12,15,
+      harbour.windowOpen?'#b8fff2':'#ffe2a8');
+}
+
+// Fuel-horizon rings: teal rings at cruising height, each one a
+// drink for the tank. The next ring carries its name and the fuel
+// it pays; drunk rings go quiet green with a tick.
+function drawFuelRings(c,g,leg){
+  const next=nextFuelRing(leg);
+  for(const ring of leg.fuelRings||[]){
+    const p=proj(leg,ring.x,ring.y,ring.alt);
+    if(!p||p.fwd<180||p.x<-150||p.x>W+150)continue;
+    const rad=clamp(128*p.s,14,80), isNext=ring===next;
+    c.save();
+    if(!ring.drunk){c.shadowColor='#2ec4b6';c.shadowBlur=isNext?24:12;}
+    c.strokeStyle=ring.drunk?'rgba(120,220,150,0.7)':isNext?'#2ee6c8':'rgba(46,196,182,0.75)';
+    c.lineWidth=clamp(6.5*p.s,2.4,7.5);
+    c.beginPath();c.ellipse(p.x,p.y,rad,rad*0.84,0,0,7);c.stroke();
+    c.strokeStyle='rgba(255,209,102,0.85)';c.lineWidth=2.4;
+    c.beginPath();c.ellipse(p.x,p.y,rad*0.82,rad*0.68,0,0,7);c.stroke();
+    c.shadowBlur=0;
+    if(!ring.drunk)shadowTxt(c,'⛽',p.x,p.y,Math.min(36,rad*0.55),'#d8fff4');
+    else if(rad>22)shadowTxt(c,'✓',p.x,p.y,Math.min(26,rad*0.45),'#b9f2c8');
+    c.restore();
+    if(isNext&&rad>28&&g.screen==='fly'&&!g.annotate)
+      shadowTxt(c,`⛽ ${ring.name} ${ring.alt}m · +17 FUEL`,p.x,p.y-rad-18,14.5,'#b8fff2');
+  }
+}
+
 function drawHUD(c,g,stormInfo){
   const leg=g.leg, st=stats(g), cargo=CARGO[leg.route.cargo];
   const dTo=dist(leg,leg.to);
   // Top-left: ONE route chip. Top-right: ONE score/race chip. That's it.
-  chip(c,16,14,404,58);
-  txt(c,`ROUTE ${leg.route.id+1}/42 · ${leg.from.name} → ${leg.to.name}`,32,34,18,'#ffffff','left',900);
-  const tideTxt=leg.tide?` · ${leg.tide.height>=0?'+':''}${leg.tide.height.toFixed(1)}m ${leg.tide.state}${leg.tide.shallow?' ⚠ shallow':''}`:'';
-  txt(c,`${cargo.icon} ${cargo.kg}kg · pay ${leg.route.pay+cargo.pay}c · ${Math.round(dTo)} m${tideTxt}`,32,57,13.5,leg.tide&&leg.tide.shallow?'#ffb59a':'#ffe2a8');
+  chip(c,16,14,440,58);
+  txt(c,`ROUTE ${leg.route.id+1}/${COUNTS.routes} · ${leg.from.name} → ${leg.to.name}`,32,34,18,'#ffffff','left',900);
+  const tideTxt=leg.tide?` · ${leg.tide.height>=0?'+':''}${leg.tide.height.toFixed(1)}m ${leg.tide.state}${leg.tide.shallow?' ⚠':''}`:'';
+  const vip=leg.passenger?` · 🎩 ${leg.passenger.name.split(' ').slice(-1)[0]} ${moodHearts(leg.passenger.mood)}`:'';
+  txt(c,`${cargo.icon} ${cargo.kg}kg · ${Math.round(dTo)} m${tideTxt}${vip}`,32,57,13.5,leg.tide&&leg.tide.shallow?'#ffb59a':'#ffe2a8');
   const place=1+leg.rivals.filter(rv=>rv.prog>leg.myProg).length;
   chip(c,W-420,14,404,58);
   txt(c,`SCORE ${g.score+leg.scoreLeg}`,W-404,34,20,'#ffd166','left',900);
-  txt(c,`⚓ ${leg.buoysHit}/${leg.buoys.length} · chain ×${Math.max(1,leg.chain)}${leg.whaleBonus?' · 🐋+'+leg.whaleBonus:''}${leg.regattaBonus?' · ⛵+'+leg.regattaBonus:''}`,W-32,34,15,'#ffffff','right',800);
-  txt(c,`RACE ${place}${['st','nd','rd'][place-1]||'th'} of 12 · ${leg.weather.name}`,W-218,57,14,'#cfe8f2','center',800);
+  txt(c,`⚓ ${leg.buoysHit}/${leg.buoys.length} ×${Math.max(1,leg.chain)}${leg.harbourBonus?' · 🛳+'+leg.harbourBonus:''}${leg.faultBonus?' · 🛠+'+leg.faultBonus:''}${leg.fuelBonus?' · ⛽+'+leg.fuelBonus:''}`,W-32,34,15,'#ffffff','right',800);
+  txt(c,`RACE ${place}${['st','nd','rd'][place-1]||'th'} of ${COUNTS.rivals+1} · ${leg.weather.name}`,W-218,57,14,'#cfe8f2','center',800);
   // Annotated action moment (cover staging): three callouts, leader lines.
+  // v3 cover sells the new systems: moving harbour window, fuel ring,
+  // fault call — lightning/photo/buoy stay visible in-scene.
   if(g.annotate){
-    const next=leg.buoys.find(r=>!r.hit);
-    const th=leg.lifts[0], stm=leg.squalls[0];
+    const harbour=leg.harbour;
+    const ring=nextFuelRing(leg);
+    const fault=activeFault(leg);
     const calls=[
-      {x:28,label:`≋ SEA-BREEZE LIFT ${leg.vario>=0?'+':''}${leg.vario.toFixed(1)} — bank to climb`,
-       p:th?proj(leg,th.x,th.y,leg.alt+180):null,fill:'rgba(4,90,86,0.92)',line:'#2ec4b6'},
-      {x:560,label:next?`⚓ BUOY ${next.id+1} · SLALOM CHAIN ×${Math.max(1,leg.chain)}`:'⚓ BUOY SLALOM',
-       p:next?proj(leg,next.x,next.y,120):null,fill:'rgba(8,32,48,0.88)',line:'#ffd166'},
-      {x:1010,label:stm?`⚠ ${stm.name.toUpperCase()}`:'⚠ SQUALL FRONT',
-       p:stm?proj(leg,stm.x,stm.y,leg.alt+280):null,fill:'rgba(90,18,24,0.92)',line:'#ff8c42'}];
+      {x:28,label:harbour?`🛳 MOVING HARBOUR — DECK ${harbour.windowOpen?'LEVEL · WINDOW OPEN':'PITCHING'}`:'🛳 MOVING HARBOUR',
+       p:harbour?proj(leg,harbour.x,harbour.y,60):null,fill:'rgba(4,64,74,0.94)',line:'#2ee6c8'},
+      {x:470,label:ring?`⛽ FUEL RING ${ring.alt}m — EVERY RING IS FUEL +17`:'⛽ FUEL HORIZON',
+       p:ring?proj(leg,ring.x,ring.y,ring.alt):null,fill:'rgba(8,32,48,0.88)',line:'#2ec4b6'},
+      {x:905,label:fault?`🛠 FAULT CALL — R REPAIR · F SWAP +${150}`:'🛠 FAULT CALLS R/F',
+       p:{x:W/2+150,y:430},fill:'rgba(90,18,24,0.94)',line:'#ff8c42'}];
     for(const call of calls){
       c.font=F(14.5,900); const cw=c.measureText(call.label).width+34;
       const cx0=clamp(call.x,16,W-cw-16);
@@ -425,6 +593,14 @@ function drawHUD(c,g,stormInfo){
         c.fillStyle='#ffffff';c.beginPath();c.arc(call.p.x,call.p.y,4.5,0,7);c.fill();}
       chip(c,cx0,92,cw,34,call.fill,call.line);
       txt(c,call.label,cx0+cw/2,109,14.5,'#fff8e7','center',900);}
+  }
+  // Fault call banner: the timed R/F decision, impossible to miss.
+  const faultNow=activeFault(leg);
+  if(faultNow&&!g.annotate){
+    const label=faultLabel(faultNow,leg);
+    c.font=F(16,900);const fw=c.measureText(label).width+44;
+    chip(c,W/2-fw/2,132,fw,40,'rgba(90,18,24,0.95)','#ff8c42');
+    txt(c,label,W/2,152,16,'#ffe2a8','center',900);
   }
   // Centre pill: stall / flare / breeze — one at a time, only when it matters.
   if(leg.stall){chip(c,W/2-215,84,430,40,'rgba(120,20,20,0.94)','#ff6b6b');
@@ -445,11 +621,13 @@ function drawHUD(c,g,stormInfo){
   chip(c,16,H-70,1248,54,'rgba(8,32,48,0.8)');
   const cells=[['ALT',`${Math.round(leg.alt)} m`,'#8be0a4'],
     ['SPEED',`${Math.round(leg.speed)}`,'#ffd166'],
-    ['VARIO',`${leg.vario>=0?'+':''}${leg.vario.toFixed(1)}`,leg.vario>=0?'#8be0a4':'#ff8c42']];
-  cells.forEach(([label,value,color],i)=>{const x=40+i*118;
+    ['HDG',`${String(Math.round(deg(leg.heading))).padStart(3,'0')}°`,'#cfe8f2'],
+    ['VARIO',`${leg.vario>=0?'+':''}${leg.vario.toFixed(1)}`,leg.vario>=0?'#8be0a4':'#ff8c42'],
+    ['⛽ FUEL ⚖',`${Math.round(leg.fuel??84)}${leg.ballast===optimalTrim(leg.cargoKg)?' ✓':' !'}`,(leg.fuel??84)>32?'#2ee6c8':'#ffb703']];
+  cells.forEach(([label,value,color],i)=>{const x=36+i*94;
     txt(c,label,x,H-52,11,'#9db8c4','left',800);
-    txt(c,value,x,H-30,26,color,'left',900);});
-  const rx0=478,rx1=800,ry=H-34;
+    txt(c,value,x,H-30,25,color,'left',900);});
+  const rx0=516,rx1=806,ry=H-34;
   txt(c,leg.from.name,rx0,ry-19,12,'rgba(255,248,231,0.85)','left',700);
   txt(c,leg.to.name,rx1,ry-19,12,'#ffd166','right',900);
   c.strokeStyle='rgba(255,248,231,0.55)';c.lineWidth=3;
@@ -479,7 +657,13 @@ function drawScene(c,g,bigPlane=false){
       if(f<2400&&(!stormInfo||f<stormInfo.d))stormInfo={s:o,d:f,p};}}
   drawRivals(c,g);
   drawLagoonLife(c,g,leg);
-  if(g.screen!=='title')drawBuoys(c,leg); // title is hero art, no HUD clutter
+  drawHarbour(c,g,leg);
+  if(g.screen!=='title'){ // title is hero art, no HUD clutter
+    drawBuoys(c,leg);
+    drawPhotoTargets(c,g,leg);
+    drawLightningGates(c,g,leg);
+    drawFuelRings(c,g,leg);
+  }
   // Target arrow only when the water lane is off-screen.
   const tp=proj(leg,leg.to.x,leg.to.y,0);
   if(!tp||tp.x<70||tp.x>W-70){const err=angDiff(bearing(leg,leg.to),leg.heading);
@@ -498,14 +682,16 @@ function bigTitle(c,g){
   grad.addColorStop(0,'rgba(10,50,80,0.52)');grad.addColorStop(1,'rgba(10,50,80,0)');
   c.fillStyle=grad;c.fillRect(0,0,W,310);
   shadowTxt(c,'SALTWIND AIR',W/2,82,88,'#ffd166');
-  shadowTxt(c,'LAND ON WATER, DELIVER BY DUSK',W/2,152,34,'#ffffff');
-  shadowTxt(c,'Slalom the buoys low · surf whale wakes · splash down soft',W/2,192,20,'#ffe2a8','center',700);
-  const counts=`${COUNTS.islands} ISLANDS · ${COUNTS.routes} ROUTES · ${COUNTS.planes} SEAPLANES · ${COUNTS.upgrades} UPGRADES · ${COUNTS.weathers} SQUALLS · ${COUNTS.rivals} RIVAL PILOTS`;
+  shadowTxt(c,'LAND ON THE MOVING HARBOUR!',W/2,152,36,'#ffffff');
+  shadowTxt(c,'Fly the pitching deck window · answer fault calls · drink fuel rings · splash down soft',W/2,192,20,'#ffe2a8','center',700);
+  const counts=`${COUNTS.islands} ISLANDS · ${COUNTS.routes} ROUTES · ${COUNTS.planes} SEAPLANES · ${COUNTS.upgrades} UPGRADES · ${COUNTS.weathers} SQUALLS · ${COUNTS.rivals} RIVALS`;
   c.font=F(19,900);const cw=c.measureText(counts).width+48;
-  chip(c,W/2-cw/2,222,cw,42,'rgba(8,32,48,0.82)');
-  txt(c,counts,W/2,243,19,'#ffd166','center',900);
-  if(g.meta&&(g.meta.best||g.meta.wins))
-    shadowTxt(c,`Best score ${g.meta.best||0} · campaigns won ${g.meta.wins||0}`,W/2,292,16,'#e8f4f8','center',700);
+  chip(c,W/2-cw/2,216,cw,42,'rgba(8,32,48,0.82)');
+  txt(c,counts,W/2,237,19,'#ffd166','center',900);
+  const systems='🛳 8 MOVING HARBOURS · 🛠 12 FAULTS R/F · ⛽ 5 FUEL RINGS · ⚡ LIGHTNING · 📸 PHOTO · 🎩 12 VIP';
+  c.font=F(16,900);const sw=c.measureText(systems).width+44;
+  chip(c,W/2-sw/2,264,sw,36,'rgba(52,16,64,0.85)','rgba(224,170,255,0.65)');
+  txt(c,systems,W/2,282,16,'#f3e8ff','center',900);
   // Medal ribbon: twelve harbour honours, icons earned, dots locked.
   const mp=medalProgress(g);
   if(mp.count>0){
@@ -522,10 +708,10 @@ function drawMap(c,g){
   overlay(c,0.55); chip(c,36,28,1208,664,'rgba(6,36,54,0.97)','rgba(255,209,102,0.7)');
   const route=ROUTES[g.routeIdx], from=g.islands[route.from], to=g.islands[route.to];
   txt(c,'LAGOON CHART & SEAPLANE DOCK',70,62,28,'#ffd166','left',900);
-  txt(c,`${g.credits} credits · score ${g.score} · route ${g.routeIdx+1}/42 · day ${g.day}`,1210,62,17,'#ffe2a8','right',800);
+  txt(c,`${g.credits} credits · score ${g.score} · route ${g.routeIdx+1}/${COUNTS.routes} · day ${g.day}`,1210,62,17,'#ffe2a8','right',800);
   chip(c,60,88,560,430,'rgba(10,77,110,0.92)','rgba(255,209,102,0.4)');
-  txt(c,'28 ISLANDS · 42 ROUTES',76,106,13,'rgba(255,226,168,0.9)','left',900);
-  const mx=x=>340+x/14.5, my=y=>300+y/12;
+  txt(c,`${COUNTS.islands} ISLANDS · ${COUNTS.routes} ROUTES · 🛳🛠⛽ EVERY LEG`,76,106,13,'rgba(255,226,168,0.9)','left',900);
+  const mx=x=>340+x/17.5, my=y=>300+y/12.5;
   c.strokeStyle='rgba(255,209,102,0.95)';c.lineWidth=3;c.setLineDash([8,6]);
   c.beginPath();c.moveTo(mx(from.x),my(from.y));c.lineTo(mx(to.x),my(to.y));c.stroke();c.setLineDash([]);
   for(const is of g.islands){const x=mx(is.x),y=my(is.y);
@@ -544,22 +730,22 @@ function drawMap(c,g){
     340,528,13,destTide.shallow?'#ffb59a':'#a8e6e0','center',800);
   txt(c,`shallowest ${extremes.shallowest.island.name} ${extremes.shallowest.tide.laneDepth.toFixed(1)}m`
     +` · deepest ${extremes.deepest.island.name} ${extremes.deepest.tide.laneDepth.toFixed(1)}m`
-    +` · ⛵ regatta on the lane · medals ${medalProgress(g).count}/12`,
+    +` · ⛵ regatta · medals ${medalProgress(g).count}/12`,
     340,630,12.5,'#9db8c4','center',700);
-  txt(c,'SEAPLANES (10) — click to buy / fly',660,100,17,'#ffd166','left',900);
-  SEAPLANES.forEach((gl,i)=>{const y=116+i*37, owned=g.ownedPlanes.includes(i);
-    btn(c,660,y,548,32,`${g.plane===i?'▶ ':''}${gl.name} · cruise ${gl.cruise} · sink ${gl.sink} · hull ${gl.hull} · ${owned?'owned':gl.cost+'c'}`,
-      'plane:'+i,g.plane===i);});
-  txt(c,'UPGRADES (20) — click to fit · 14 squalls · 11 rival pilots',660,500,16,'#ffd166','left',900);
-  UPGRADES.forEach((u,i)=>{const x=660+(i%2)*282,y=522+Math.floor(i/2)*17;
+  txt(c,`SEAPLANES (${COUNTS.planes}) — click to buy / fly`,660,98,17,'#ffd166','left',900);
+  SEAPLANES.forEach((gl,i)=>{const y=108+i*25, owned=g.ownedPlanes.includes(i);
+    btn(c,660,y,548,22,`${g.plane===i?'▶ ':''}${gl.name} · cruise ${gl.cruise} · hull ${gl.hull} · ${owned?'owned':gl.cost+'c'}`,
+      'plane:'+i,g.plane===i,14);});
+  txt(c,`UPGRADES (${COUNTS.upgrades}) — click to fit · ${COUNTS.weathers} squalls · ${COUNTS.rivals} rivals`,660,474,16,'#ffd166','left',900);
+  UPGRADES.forEach((u,i)=>{const x=660+(i%3)*188,y=494+Math.floor(i/3)*16;
     const fitted=g.upgrades.includes(i);
-    txt(c,`${fitted?'✓':'·'} ${u.name} ${fitted?'':u.cost+'c'}`,x,y,11.5,fitted?'#8be0a4':'#cfe8f2');});
-  UPGRADES.forEach((u,i)=>{const x=660+(i%2)*282,y=522+Math.floor(i/2)*17;
-    buttons.push({x:x-4,y:y-9,w:278,h:18,action:'upgrade:'+i});});
+    txt(c,`${fitted?'✓':'·'} ${u.name} ${fitted?'':u.cost+'c'}`,x,y,10,fitted?'#8be0a4':'#cfe8f2');});
+  UPGRADES.forEach((u,i)=>{const x=660+(i%3)*188,y=494+Math.floor(i/3)*16;
+    buttons.push({x:x-4,y:y-8,w:184,h:16,action:'upgrade:'+i});});
   btn(c,60,540,340,58,`▶ LAUNCH ROUTE ${g.routeIdx+1}`,'launch',true);
   btn(c,420,540,200,58,'REPAIR HULL','repair');
   if(g.message)txt(c,g.message,640,630,17,'#ffe2a8','center',800);
-  txt(c,'Softer splash + deeper tide = bigger bonus.',340,656,13,'#9db8c4','center');
+  txt(c,'🛳 deck window + 🛠 fault calls + ⛽ fuel rings: fly brave, land soft.',340,656,13,'#ffe2a8','center',800);
 }
 function drawDebrief(c,g){
   const d=g.debrief; overlay(c,0.38);
@@ -567,67 +753,86 @@ function drawDebrief(c,g){
   shadowTxt(c,'SPLASHDOWN!',560,132,42,'#8be0a4');
   txt(c,d.route.name,W/2,176,19,'#ffffff','center',800);
   // Postmark stamp.
-  c.save();c.translate(892,148);c.rotate(0.32);
+  c.save();c.translate(898,140);c.rotate(0.32);
   c.strokeStyle='rgba(255,140,66,0.9)';c.lineWidth=3.4;
-  c.beginPath();c.arc(0,0,44,0,7);c.stroke();
-  c.beginPath();c.arc(0,0,35,0,7);c.stroke();
+  c.beginPath();c.arc(0,0,38,0,7);c.stroke();
+  c.beginPath();c.arc(0,0,30,0,7);c.stroke();
   txt(c,'SPLASHED',0,-9,13,'#ff8c42','center',900);
   txt(c,'✓',0,13,20,'#ff8c42','center',900);c.restore();
   const reg=d.regatta||{bonus:0,buzzed:0,fleet:0,wakeCrossings:0};
+  const bolt=d.lightning||{drunk:0,total:3,bonus:0};
+  const snap=d.photo||{taken:0,total:4,bonus:0,bestCaption:''};
+  const vip=d.passenger||{name:'—',hearts:'',label:'',tip:0};
+  const deck=d.harbour||{name:'—',rendezvous:false,grade:'',bonus:0};
+  const flt=d.faults||{total:2,repaired:0,swapped:0,bonus:0};
+  const fu=d.fuel||{drunk:0,total:5,bonus:0,fuelLeft:0,horizonBonus:0,flare:{grade:'',points:0}};
   const fresh=freshMedalLine(g);
   const rows=[[`Cargo pay (${d.cargo.icon} ${d.cargo.name})`,`${d.pay}c`],
+    [`🛳 Moving harbour ${deck.name}${deck.rendezvous?' · GRADE '+deck.grade:' · missed'}`,`+${deck.bonus}`],
+    [`🛠 Fault calls ${flt.repaired+flt.swapped}/${flt.total} answered (R${flt.repaired}·F${flt.swapped})`,`+${flt.bonus}`],
+    [`⛽ Fuel rings ${fu.drunk}/${fu.total} · fuel home ${fu.fuelLeft} · horizon`,`+${fu.bonus+fu.horizonBonus}`],
+    [`⚖ Ballast & flare grade ${fu.flare.grade}`,`+${fu.flare.points}`],
     [`⚓ Buoy slalom ${d.buoys}/${d.ringsTotal} · best chain ×${Math.max(1,d.chain)}`,`+${d.buoyScore}`],
-    [`💦 Splash score${d.tide?` · tide ${d.tideMod>=0?'+':''}${d.tideMod} (${d.tide.state})`:''}`,`+${d.splash??d.smooth}`],
-    [`🐋 Whale-surf bonus`,`+${d.whaleBonus||0}`],
-    [`⛵ Regatta near-miss ${reg.buzzed}/${reg.fleet} boats · ${reg.wakeCrossings} wake${reg.wakeCrossings===1?'':'s'}`,`+${reg.bonus}`],
-    [`Rival race: place ${d.place} of 12`,`+${d.placeBonus}c`],
-    [`Flight ${Math.round(d.time)}s · hull ${d.hullPct}%${fresh?' · 🏅 '+fresh:''}`,fresh?'NEW':''],
-    [`LEG TOTAL`,`${d.total}`],[`Credits now`,`${g.credits}c`]];
-  rows.forEach(([a,b],i)=>{const last2=i>=7;
-    if(i===7){c.strokeStyle='rgba(255,209,102,0.6)';c.lineWidth=2;
-      c.beginPath();c.moveTo(370,202+i*29-15);c.lineTo(910,202+i*29-15);c.stroke();}
-    txt(c,a,370,202+i*29,last2?19:16.5,last2?'#ffd166':'#cfe8f2','left',last2?900:700);
-    txt(c,b,910,202+i*29,last2?21:17,'#ffe2a8','right',900);});
-  if(reg.verdict)txt(c,reg.verdict,370,202+9*29,13,'#9db8c4','left',700);
-  if(g.event){chip(c,350,496,580,112,'rgba(122,74,0,0.92)','#ffb703');
-    txt(c,g.event.text,W/2,524,17,'#fff3d6','center',800);
-    btn(c,366,544,262,48,g.event.a,'event:0');btn(c,652,544,262,48,g.event.b,'event:1');}
-  else btn(c,W/2-190,524,380,58,g.routeIdx>=41?'FINISH CAMPAIGN':'NEXT ROUTE →','next',true);
+    [`⚡ Lightning ${bolt.drunk}/${bolt.total} · 📸 photo ${snap.taken}/${snap.total}`,`+${bolt.bonus+snap.bonus}`],
+    [`🎩 VIP ${vip.name} ${vip.hearts} ${vip.label} — tip`,`+${vip.tip}c`],
+    [`💦 Splash${d.tide?` · tide ${d.tideMod>=0?'+':''}${d.tideMod} (${d.tide.state})`:''} · 🐋⛵ regatta ${reg.buzzed}/${reg.fleet}`,`+${(d.splash??d.smooth)+(d.whaleBonus||0)+reg.bonus}`],
+    [`Rival race: place ${d.place} of ${COUNTS.rivals+1} · flight ${Math.round(d.time)}s · hull ${d.hullPct}%`,`+${d.placeBonus}c`],
+    [`LEG TOTAL${fresh?' · 🏅 '+fresh:''}`,`${d.total}`],[`Credits now`,`${g.credits}c`]];
+  rows.forEach(([a,b],i)=>{const last2=i>=10;
+    if(i===10){c.strokeStyle='rgba(255,209,102,0.6)';c.lineWidth=2;
+      c.beginPath();c.moveTo(370,198+i*24-12);c.lineTo(910,198+i*24-12);c.stroke();}
+    txt(c,a,370,198+i*24,last2?19:15.5,last2?'#ffd166':'#cfe8f2','left',last2?900:700);
+    txt(c,b,910,198+i*24,last2?21:16,'#ffe2a8','right',900);});
+  const verdict=deck.verdict||fu.verdict||snap.bestCaption||vip.verdict;
+  if(verdict)txt(c,verdict,370,198+12*24,13,'#9db8c4','left',700);
+  if(g.event){chip(c,350,516,580,96,'rgba(122,74,0,0.92)','#ffb703');
+    txt(c,g.event.text,W/2,538,17,'#fff3d6','center',800);
+    btn(c,366,556,262,44,g.event.a,'event:0',false,15);btn(c,652,556,262,44,g.event.b,'event:1',false,15);}
+  else btn(c,W/2-190,530,380,56,g.routeIdx>=COUNTS.routes-1?'FINISH CAMPAIGN':'NEXT ROUTE →','next',true);
 }
 function drawEnd(c,g,won){
   overlay(c,won?0.34:0.6);
   chip(c,290,130,700,440,won?'rgba(16,64,40,0.95)':'rgba(64,16,22,0.95)',won?'#8be0a4':'#ff8c42');
   txt(c,won?'POSTMASTER OF THE LAGOON!':'SEAPLANE WRECKED',W/2,200,35,won?'#ffe2a8':'#ffd9a0','center',900);
-  txt(c,won?'All 42 routes splash-landed by dusk. Every buoy, every whale.'
-           :'The lagoon keeps the mail this time. The whales forgive you.',W/2,248,18,'#ffffff','center');
-  const rows=[['Routes delivered',`${g.legsDone}/42`],['Final score',String(g.score)],
+  txt(c,won?`All ${COUNTS.routes} routes splash-landed by dusk. Every deck, every guest.`
+           :'The lagoon keeps the mail this time. The whales forgive you.',W/2,242,18,'#ffffff','center');
+  const rows=[['Routes delivered',`${g.legsDone}/${COUNTS.routes}`],['Final score',String(g.score)],
     ['Credits',`${g.credits}c`],['Best buoy chain',`×${Math.max(1,g.bestChain)}`],
-    ['Seaplane',SEAPLANES[g.plane].name],['Upgrades fitted',`${g.upgrades.length}/20`]];
-  rows.forEach(([a,b],i)=>{txt(c,a,420,300+i*36,17,'#cfe8f2');
-    txt(c,b,860,300+i*36,17,'#ffe2a8','right',900);});
-  btn(c,W/2-190,500,380,54,'FLY A NEW CAMPAIGN','restart',true);
+    ['🛳 Harbour rendezvous graded',`${g.deckGrades||0}`],
+    ['🛠 Fault calls answered',`${g.faultsAnswered||0}`],
+    ['⛽ Fuel rings drunk',`${g.fuelRingsDrunk||0}`],
+    ['⚡ Lightning · 📸 photos',`${g.gatesDrunk||0} · ${g.photosTaken||0}`],
+    ['🎩 VIP tips earned',`${g.tipsTotal||0}c`],
+    ['Seaplane',SEAPLANES[g.plane].name],['Upgrades fitted',`${g.upgrades.length}/${COUNTS.upgrades}`]];
+  rows.forEach(([a,b],i)=>{txt(c,a,420,272+i*24,15.5,'#cfe8f2');
+    txt(c,b,860,272+i*24,15.5,'#ffe2a8','right',900);});
+  btn(c,W/2-190,510,380,50,'FLY A NEW CAMPAIGN','restart',true);
 }
 function drawHelp(c){
   overlay(c,0.68);chip(c,250,66,780,588,'rgba(6,36,54,0.97)','rgba(255,209,102,0.7)');
   txt(c,'HOW TO FLY — SALTWIND AIR',W/2,110,29,'#ffd166','center',900);
-  const lines=['LAND ON WATER, DELIVER BY DUSK. Pontoons, not runways.',
+  const lines=['LAND ON THE MOVING HARBOUR! Pontoons, pitching decks, mail.',
     '','← → or A/D — bank (turn). Banking in a ≋ sea-breeze column climbs.',
     '↑ / W — climb: spends speed.   ↓ / S — dive: buys speed back.',
     'SPACE — flare: bleed speed for splashdown. Too slow = STALL.',
-    '','⚓ Slalom the numbered buoy gates LOW — skim bonuses multiply chains.',
-    '🐋 Skim a whale wake low for +140 and free lift.',
-    '⛵ Buzz regatta sailboats low for near-miss points; wakes lift you.',
+    'R — REPAIR a fault call in flight.  F — SWAP the spare (richer, wobbly).',
+    'Z / X — shift ballast fore/aft toward your cargo trim (⚖ TRIM ✓).',
+    '','🛳 Fly the moving harbour deck window LOW while she is level: graded!',
+    '🛠 Asymmetric faults tax your handling until you answer the call.',
+    '⛽ Every fuel-horizon ring is fuel: drink 5, land rich, horizon bonus.',
+    '⚓ Slalom buoy gates LOW · ⚡ thread lightning · 📸 hold photo subjects.',
+    '🎩 Your VIP guest watches everything: smooth flying earns the tip.',
+    '🐋 Skim a whale wake low for +140. ⛵ Buzz regatta sails for points.',
     'Cargo weight is real: heavy crates pay more, sink and turn slower.',
     'Named squalls wear your hull — climb above 760 m or detour.',
-    'Eleven rival pilots race each leg; splash first for the place bonus.',
+    'Fifteen rival pilots race each leg; splash first for the bonus.',
     'Splash on the TARGET lagoon lane: low, under 60 m/s, aligned.',
-    'Softer touchdown = bigger splash score. 🌊 Check the tide:',
-    'deep flood water pays a splash bonus, shallow ebb docks points.',
-    '🏅 Twelve medals in the logbook — ribbon on the title screen.',
-    '','M — lagoon chart & dock (10 seaplanes, 20 upgrades) between routes.',
+    'Ballast & flare are graded together — trim right, touch soft.',
+    '🌊 Deep flood tide pays a splash bonus; shallow ebb docks points.',
+    '','M — chart & dock (14 seaplanes, 30 upgrades) between routes.',
     'P — pause · H — this help · mouse/touch buttons work too.',
-    '','Deliver all 42 routes across 28 islands to win the campaign.'];
-  lines.forEach((s,i)=>txt(c,s,W/2,140+i*23,15.5,'#ffffff','center',700));
+    'Deliver all 56 routes across 36 islands to win the campaign.'];
+  lines.forEach((s,i)=>txt(c,s,W/2,134+i*20.5,14.5,'#ffffff','center',700));
   btn(c,W/2-130,592,260,44,'CLOSE (H)','help');
 }
 

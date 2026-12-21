@@ -71,8 +71,8 @@ export const MEDALS = [
   },
   {
     id: 'postmaster', icon: '👑', name: 'Postmaster',
-    desc: 'Deliver all 42 routes and win the campaign.',
-    test: ({ g }) => g.legsDone >= 42,
+    desc: 'Deliver all 56 routes and win the campaign.',
+    test: ({ g }) => g.legsDone >= 56,
   },
 ];
 

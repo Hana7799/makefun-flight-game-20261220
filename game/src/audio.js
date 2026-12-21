@@ -38,6 +38,25 @@ export const sfx={
   crash(){ tone(90,0.6,'sawtooth',0.16,-40); },
   coin(){ tone(1180,0.16,'square',0.05); tone(1560,0.24,'square',0.05); },
   squall(){ tone(70,0.8,'sawtooth',0.1,30); },
+  // Lightning gate: a crackle-zap that climbs with the gate chain.
+  lightning(chain){ tone(1800+chain*300,0.22,'sawtooth',0.09,-1200);
+    tone(2400+chain*300,0.3,'square',0.05,-1600); },
+  // Photo shutter: two dry clicks, then the gazette coin chime.
+  photo(){ tone(2100,0.05,'square',0.08); setTimeout(()=>tone(1500,0.06,'square',0.08),70);
+    setTimeout(()=>tone(1320,0.2,'sine',0.07),150); },
+  // VIP mood threshold: a little cabin-service bell, up or down.
+  passenger(happy){ tone(happy?1560:520,0.3,'sine',0.09,happy?240:-160); },
+  // Moving harbour rendezvous: a ship's horn, two proud notes.
+  harbour(){ tone(196,0.55,'triangle',0.16); setTimeout(()=>tone(147,0.7,'triangle',0.16),180); },
+  // Fault call: an insistent two-tone creak alarm.
+  fault(){ tone(880,0.14,'square',0.07); setTimeout(()=>tone(659,0.18,'square',0.07),150); },
+  // Repair/swap answered: wrench clinks resolving upward.
+  repair(){ tone(1244,0.1,'square',0.07); setTimeout(()=>tone(1864,0.16,'square',0.07),90); },
+  // Fuel ring drunk: a glug-glug arpeggio into the tank.
+  fuel(chain){ tone(392+chain*60,0.16,'sine',0.11,180);
+    setTimeout(()=>tone(587+chain*60,0.2,'sine',0.11,220),110); },
+  // Ballast in trim: one soft wooden thunk.
+  ballast(){ tone(262,0.18,'triangle',0.12,-60); },
   click(){ tone(740,0.08,'triangle',0.07); },
   win(){ [523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,0.5,'sine',0.12),i*140)); },
   lose(){ [392,330,262,196].forEach((f,i)=>setTimeout(()=>tone(f,0.55,'triangle',0.12),i*170)); },
